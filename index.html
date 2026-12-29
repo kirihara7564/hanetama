@@ -117,6 +117,16 @@
     font-family: inherit; font-size: 15px; font-weight: 900; letter-spacing: .08em;
     color: #dceeff; background: transparent; border: 2px solid #7db8f2; border-radius: 10px; cursor: pointer;
   }
+  .reset-btn {
+    margin-top: 14px; min-height: 40px; padding: 7px 20px;
+    font-family: inherit; font-size: 13px; font-weight: 900; letter-spacing: .06em;
+    color: #ffb3c0; background: rgba(90,20,40,.35); border: 2px solid rgba(255,140,160,.65);
+    border-radius: 10px; cursor: pointer;
+  }
+  .reset-btn:active { transform: translateY(1px); background: rgba(130,25,55,.5); }
+  .danger-btn { color: #fff; background: #c93a4e; border-color: #ffb3c0; }
+  .reset-warn { margin: 14px 0 2px; font-size: 15px; font-weight: 700; color: #cfe7ff; line-height: 1.8; max-width: 32em; }
+  .reset-warn b { color: #ffb3c0; }
   .panel-title {
     font-family: "DotGothic16", monospace; font-size: clamp(34px, 8vw, 56px);
     color: #fff; text-shadow: 4px 4px 0 #0f6fe0; letter-spacing: .06em; line-height: 1.1;
@@ -222,6 +232,15 @@
         <div id="stage-select" aria-label="ステージ選択"></div>
         <button class="big-btn" id="btn-start">スタート</button>
         <p class="keys">キーボード: <kbd>←</kbd><kbd>→</kbd> 狙う　<kbd>Space</kbd> 撃つ　<kbd>R</kbd> やり直し</p>
+        <button class="reset-btn" id="btn-reset-save">セーブデータ初期化</button>
+      </section>
+
+      <section class="overlay" id="ov-reset" hidden role="dialog" aria-modal="true" aria-labelledby="reset-title">
+        <div class="kicker">SAVE DATA</div>
+        <div class="panel-title lose" id="reset-title">セーブデータ初期化</div>
+        <p class="reset-warn">ベストスコア・各ステージの星・クリア状況（解放したステージ）を<b>すべて消して</b>、最初から遊べる状態に戻します。<br>消したデータは元に戻せません。（音の設定はそのまま残ります）</p>
+        <button class="sub-btn" id="btn-reset-cancel">やめる</button>
+        <button class="sub-btn danger-btn" id="btn-reset-confirm">初期化する</button>
       </section>
 
       <section class="overlay" id="ov-clear" hidden>
@@ -347,6 +366,41 @@
   var keys = {};
   var soundOn = true;
 
+  /* ================= セーブデータ（端末内 localStorage） =================
+     保持するもの: ベストスコア / 各ステージの星 / 解放済みステージ / 音の設定。
+     初期化では音の設定だけ残し、記録をすべて初期状態へ戻す。 */
+  var SAVE_KEY = "hanetama-save-v1";
+  function persistSave() {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({
+        best: best, stars: stars, maxUnlocked: maxUnlocked, soundOn: soundOn
+      }));
+    } catch (e) {}
+  }
+  function loadSave() {
+    try {
+      var raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return;
+      var p = JSON.parse(raw);
+      if (typeof p.best === "number" && isFinite(p.best) && p.best > 0) best = Math.floor(p.best);
+      if (Array.isArray(p.stars)) {
+        stars = p.stars.slice(0, STAGES.length).map(function (n) {
+          n = Math.floor(Number(n));
+          return isFinite(n) ? Math.max(0, Math.min(3, n)) : 0;
+        });
+      }
+      if (typeof p.maxUnlocked === "number" && isFinite(p.maxUnlocked)) {
+        maxUnlocked = Math.max(0, Math.min(STAGES.length - 1, Math.floor(p.maxUnlocked)));
+      }
+      if (typeof p.soundOn === "boolean") soundOn = p.soundOn;
+    } catch (e) {}
+  }
+  function resetSaveData() {
+    best = 0; stars = []; maxUnlocked = 0;
+    try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+    persistSave();   // 音の設定だけ残した初期状態を保存し直す（再読み込み後も消えたまま）
+  }
+
   function playerPos() { return { x: W * 0.5, y: H - 46 * U }; }
   function enemyR(e) { return 27 * U * (e && e.rScale ? e.rScale : 1); }
   function bombR() { return 20 * U; }
@@ -410,6 +464,7 @@
   /* ================= 画面遷移 ================= */
   var overlays = {
     title: document.getElementById("ov-title"),
+    reset: document.getElementById("ov-reset"),
     clear: document.getElementById("ov-clear"),
     complete: document.getElementById("ov-complete"),
     over: document.getElementById("ov-over"),
@@ -418,6 +473,7 @@
   function setMode(m) {
     mode = m;
     overlays.title.hidden = m !== "title";
+    overlays.reset.hidden = m !== "reset";
     overlays.clear.hidden = m !== "clear";
     overlays.complete.hidden = m !== "complete";
     overlays.over.hidden = m !== "over";
@@ -454,7 +510,7 @@
   }
   function addScore(n, x, y, label) {
     score += n;
-    if (score > best) best = score;
+    if (score > best) { best = score; persistSave(); }
     floaters.push({ x: x, y: y, text: (label ? label + " " : "") + "+" + n, life: 1.1, vy: -46 * U });
     updateHud();
   }
@@ -729,6 +785,7 @@
     var got = used <= par ? 3 : used <= par + 1 ? 2 : 1;
     if (!stars[stageIndex] || got > stars[stageIndex]) stars[stageIndex] = got;
     if (stageIndex + 1 < STAGES.length) maxUnlocked = Math.max(maxUnlocked, stageIndex + 1);
+    persistSave();
     confetti();
     if (stageIndex >= STAGES.length - 1) {
       var total = 0;
@@ -1189,7 +1246,8 @@
     if (k === "a" || k === "A") keys.a = true;
     if (k === "d" || k === "D") keys.d = true;
     audio();
-    if (mode === "title" && (k === "Enter" || k === " ")) startStage(0, false);
+    if (mode === "reset") { if (k === "Escape") setMode("title"); }
+    else if (mode === "title" && (k === "Enter" || k === " ")) startStage(0, false);
     else if (mode === "play") {
       if (!ev.repeat && (k === "ArrowLeft" || k === "a" || k === "A")) aimAngle = clampAim(aimAngle - 0.035);
       else if (!ev.repeat && (k === "ArrowRight" || k === "d" || k === "D")) aimAngle = clampAim(aimAngle + 0.035);
@@ -1242,6 +1300,17 @@
   }
 
   document.getElementById("btn-start").addEventListener("click", function () { audio(); sfx.click(); startStage(0, false); });
+  document.getElementById("btn-reset-save").addEventListener("click", function () {
+    audio(); sfx.click(); setMode("reset");
+    document.getElementById("btn-reset-cancel").focus();
+  });
+  document.getElementById("btn-reset-cancel").addEventListener("click", function () { sfx.click(); setMode("title"); });
+  document.getElementById("btn-reset-confirm").addEventListener("click", function () {
+    resetSaveData();
+    toTitle();
+    sfx.click();
+    toast("セーブデータを初期化しました");
+  });
   document.getElementById("btn-next").addEventListener("click", function () { sfx.click(); nextStage(); });
   document.getElementById("btn-again").addEventListener("click", function () { sfx.click(); startStage(0, false); });
   document.getElementById("btn-complete-title").addEventListener("click", function () { sfx.click(); toTitle(); });
@@ -1256,11 +1325,14 @@
   var btnSound = document.getElementById("btn-sound");
   btnSound.addEventListener("click", function () {
     soundOn = !soundOn;
+    persistSave();
     btnSound.textContent = soundOn ? "音 ON" : "音 OFF";
     if (soundOn) { audio(); sfx.click(); }
   });
 
   /* ================= 初期化 ================= */
+  loadSave();
+  btnSound.textContent = soundOn ? "音 ON" : "音 OFF";
   shotsTotal = shotsLeft = STAGES[0].shots;
   resize();
   layoutStage();
@@ -1273,6 +1345,7 @@
   window.HANETAMA = window.RICOCHET = {
     get mode() { return mode; },
     get score() { return score; },
+    get best() { return best; },
     get stage() { return stageIndex + 1; },
     get shotsLeft() { return shotsLeft; },
     get enemiesAlive() { return enemies.filter(function (e) { return e.alive; }).length; },
